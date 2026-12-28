@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(ava)
+add_library(tinyasr_static STATIC IMPORTED)
+set_target_properties(tinyasr_static PROPERTIES IMPORTED_LOCATION ${CMAKE_CURRENT_SOURCE_DIR}/libs/${ANDROID_ABI}/libtinyasr.a)
+add_library(ava_jni SHARED ava_jni.c)
+target_link_libraries(ava_jni tinyasr_static log m dl)

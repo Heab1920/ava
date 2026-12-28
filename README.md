@@ -1,12 +1,8 @@
-<p align="center"><img src="docs/images/logo.webp" width="160" alt="AVA logo"></p>
-
 # AVA — آوا؛ تبدیل ویس به متن فارسی
 
 **Persian Voice to Text, fully offline.**
 
 آوا فایل صوتی فارسی را روی خود گوشی به متن تبدیل می‌کند؛ بدون اینترنت و بدون ارسال فایل به سرور.
-
-![AVA Android UI](docs/images/android-ui.webp)
 
 ## Features | امکانات
 

@@ -21,6 +21,8 @@ enum class Quality(val beam: Int, val useDictionary: Boolean) { FAST(1, false), 
 
 /** Accent colors. DYNAMIC takes the phone's wallpaper colors (Material You, Android 12+). */
 enum class Accent(val darkMain: Long, val darkSecond: Long, val lightMain: Long, val lightSecond: Long) {
+    /** HeabNest brand burnt orange; the app's default color. */
+    NEST(0xFFF07B2E, 0xFFFFB35C, 0xFFD95B12, 0xFFEB8A2F),
     DYNAMIC(0, 0, 0, 0),
     OCEAN(0xFF3B9BFF, 0xFF22D3EE, 0xFF1570EF, 0xFF0E7490),
     VIOLET(0xFFA78BFA, 0xFFF0ABFC, 0xFF7C3AED, 0xFFC026D3),
@@ -43,25 +45,25 @@ data class Palette(
 
 /** Builds the app palette from light/dark and two accent colors; backgrounds and cards take a faint tint of the accent. */
 fun buildPalette(dark: Boolean, main: Color, second: Color): Palette = if (dark) {
-    val base = Color(0xFF050B1A)
+    // Neutral charcoal base, so the accent tint (HeabNest orange by default, or any other color) stays clean.
     Palette(
         dark = true,
-        bg = lerp(base, main, .05f), bgTop = lerp(Color(0xFF07122A), main, .12f), bgBottom = lerp(Color(0xFF02050F), second, .05f),
-        card = lerp(Color(0xFF0B1630), main, .07f), card2 = lerp(Color(0xFF0F1D3B), main, .12f), border = lerp(Color(0xFF1C3358), main, .25f),
-        fg = Color.White, muted = Color(0xFF9AAFCB),
+        bg = lerp(Color(0xFF07080D), main, .06f), bgTop = lerp(Color(0xFF11131B), main, .14f), bgBottom = lerp(Color(0xFF030407), second, .05f),
+        card = lerp(Color(0xFF14161E), main, .08f), card2 = lerp(Color(0xFF1C1F2A), main, .14f), border = lerp(Color(0xFF2F3443), main, .30f),
+        fg = Color(0xFFF5F6F8), muted = Color(0xFFA1A9B9),
         blue = main, cyan = second,
-        track = lerp(Color(0xFF22385C), main, .25f), nav = lerp(Color(0xFF060E22), main, .06f),
+        track = lerp(Color(0xFF353B4B), main, .30f), nav = lerp(Color(0xFF0A0B11), main, .07f),
         danger = Color(0xFFFF6B81), okBg = Color(0xFF0E3B2E), ok = Color(0xFF34D399),
-        onAccent = if (main.luminance() > .55f) Color(0xFF0B1730) else Color.White,
+        onAccent = if (main.luminance() > .55f) Color(0xFF15171D) else Color.White,
     )
 } else {
     Palette(
         dark = false,
-        bg = lerp(Color(0xFFF5F7FB), main, .04f), bgTop = lerp(Color.White, main, .08f), bgBottom = lerp(Color(0xFFECF1F8), second, .06f),
-        card = Color.White, card2 = lerp(Color.White, main, .04f), border = lerp(Color(0xFFD9E2EF), main, .18f),
-        fg = Color(0xFF0B1730), muted = Color(0xFF5A6B85),
+        bg = lerp(Color(0xFFF7F6F4), main, .04f), bgTop = lerp(Color.White, main, .07f), bgBottom = lerp(Color(0xFFF0EEEB), second, .06f),
+        card = Color.White, card2 = lerp(Color.White, main, .05f), border = lerp(Color(0xFFE2DFDA), main, .20f),
+        fg = Color(0xFF15171D), muted = Color(0xFF646B79),
         blue = main, cyan = second,
-        track = lerp(Color(0xFFD4DEEC), main, .2f), nav = Color.White,
+        track = lerp(Color(0xFFDAD7D2), main, .20f), nav = Color.White,
         danger = Color(0xFFD92D4B), okBg = Color(0xFFD1FAE5), ok = Color(0xFF047857),
         onAccent = Color.White,
     )
@@ -75,13 +77,15 @@ object AvaPrefs {
     var theme by mutableStateOf(ThemeMode.SYSTEM)
     var lang by mutableStateOf(UiLang.FA)
     var quality by mutableStateOf(Quality.BALANCED)
-    var accent by mutableStateOf(if (Accent.dynamicSupported) Accent.DYNAMIC else Accent.OCEAN)
+    var accent by mutableStateOf(Accent.NEST)
+    /** True once the user picked a color themselves; until then the app keeps the HeabNest orange default. */
+    private var accentChosen = false
     /** Personal dictionary: words the user corrected. Fed to TinyASR as context biasing on the next files. */
     val dictionary = mutableStateListOf<String>()
     /** Check GitHub for a new version once a day. */
     var autoUpdateCheck by mutableStateOf(true)
     /** Resolved palette (set by AvaApp from theme, accent and system setting). */
-    var pal by mutableStateOf(buildPalette(true, Color(Accent.OCEAN.darkMain), Color(Accent.OCEAN.darkSecond)))
+    var pal by mutableStateOf(buildPalette(true, Color(Accent.NEST.darkMain), Color(Accent.NEST.darkSecond)))
 
     private var loaded = false
     fun load(ctx: Context) {
@@ -90,8 +94,11 @@ object AvaPrefs {
         theme = runCatching { ThemeMode.valueOf(p.getString("theme", "SYSTEM")!!) }.getOrDefault(ThemeMode.SYSTEM)
         lang = runCatching { UiLang.valueOf(p.getString("lang", "FA")!!) }.getOrDefault(UiLang.FA)
         quality = runCatching { Quality.valueOf(p.getString("quality", "BALANCED")!!) }.getOrDefault(Quality.BALANCED)
-        accent = runCatching { Accent.valueOf(p.getString("accent", accent.name)!!) }.getOrDefault(accent)
-        if (accent == Accent.DYNAMIC && !Accent.dynamicSupported) accent = Accent.OCEAN
+        accentChosen = p.getBoolean("accentChosen", false)
+        accent = runCatching { Accent.valueOf(p.getString("accent", Accent.NEST.name)!!) }.getOrDefault(Accent.NEST)
+        // Versions up to 1.2 defaulted to the wallpaper color; anyone who never chose a color moves to the brand orange.
+        if (!accentChosen) accent = Accent.NEST
+        if (accent == Accent.DYNAMIC && !Accent.dynamicSupported) accent = Accent.NEST
         autoUpdateCheck = p.getBoolean("autoUpdate", true)
         dictionary.clear()
         p.getString("dict", "")!!.split('\n').filter { it.isNotBlank() }.forEach { dictionary += it }
@@ -100,9 +107,12 @@ object AvaPrefs {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString("theme", theme.name).putString("lang", lang.name).putString("quality", quality.name)
             .putString("accent", accent.name).putBoolean("autoUpdate", autoUpdateCheck)
+            .putBoolean("accentChosen", accentChosen)
             .putString("dict", dictionary.joinToString("\n"))
             .apply()
     }
+    /** Called from the color picker: remembers that this was the user's own choice. */
+    fun chooseAccent(ctx: Context, a: Accent) { accent = a; accentChosen = true; save(ctx) }
     fun addToDictionary(ctx: Context, word: String) {
         val w = word.trim()
         if (w.isEmpty() || dictionary.any { it == w }) return
@@ -150,7 +160,11 @@ class Strings(
     val deleteConfirm: String, val deleteTitle: String, val deleted: String,
     val inBackground: String, val backgroundHint: String, val queued: String, val openProgress: String,
     val doneNotif: String, val failedNotif: String, val notifChannel: String,
-    val about: String, val aboutText: String,
+    val about: String, val aboutText: String, val aboutLead: String, val aboutMaker: String,
+    val brandName: String, val brandTagline: String,
+    val telegram: String, val instagram: String, val github: String, val supportUsdt: String, val supportHint: String,
+    val poweredBy: String, val contactEmail: String,
+    val play: String, val pause: String, val listenWhileTranscribing: String, val waitingForText: String,
     val rewind: String, val forward: String, val speed: String,
     val updates: String, val checkNow: String, val autoCheck: String, val autoCheckHint: String, val checking: String,
     val upToDate: String, val updateTitle: String, val updateBody: String, val getUpdate: String, val later: String, val checkFailed: String,
@@ -168,7 +182,7 @@ val FaStrings = Strings(
     qBalancedHint = "beam ۳ با دیکشنری شخصی؛ برای بیشتر فایل‌ها مناسبه",
     qAccurateHint = "beam ۸ (بیشترین مقدار) با دیکشنری شخصی؛ کندترین حالت، کمترین اشتباه",
     theme = "پوسته", tSystem = "مثل سیستم", tDark = "تیره", tLight = "روشن",
-    colors = "رنگ", accentNames = listOf("پویا", "اقیانوسی", "بنفش", "زمردی", "گلبهی", "کهربایی"),
+    colors = "رنگ", accentNames = listOf("لانه", "پویا", "اقیانوسی", "بنفش", "زمردی", "گلبهی", "کهربایی"),
     language = "زبان برنامه",
     dictionary = "دیکشنری شخصی", dictionaryHint = "کلمه‌هایی که اصلاح کردی؛ در تبدیل‌های بعدی به مدل کمک می‌کنن درست‌تر بنویسه. برای حذف یه کلمه، روش بزن.",
     dictionaryEmpty = "هنوز کلمه‌ای اصلاح نکردی. روی هر کلمه توی متن انگشتت رو نگه دار.", clear = "پاک کردن همه",
@@ -187,6 +201,14 @@ val FaStrings = Strings(
     queued = "در صف", openProgress = "نمایش", doneNotif = "تبدیل تموم شد", failedNotif = "تبدیل انجام نشد", notifChannel = "تبدیل ویس",
     about = "درباره",
     aboutText = "آوا؛ تبدیل ویس به متن فارسی\nساخته‌ی آرین ذورقی خواجه (heab1920)\narianrobn17@gmail.com\nبر پایه‌ی TinyASR تلگرام • مجوز GPL-3.0",
+    aboutLead = "آوا؛ تبدیل فایل صوتی فارسی به متن، کاملاً آفلاین",
+    aboutMaker = "ساخته‌شده با دقت توسط آرین ذورقی خواجه",
+    brandName = "HeabNest | هعب‌نست", brandTagline = "لانه‌ی ایده‌های کاربردی",
+    telegram = "کانال تلگرام", instagram = "اینستاگرام", github = "گیت‌هاب",
+    supportUsdt = "حمایت مالی (USDT - TRC20)", supportHint = "برای کپی روی آدرس بزن",
+    poweredBy = "بر پایه‌ی TinyASR تلگرام • مجوز GPL-3.0", contactEmail = "ایمیل",
+    play = "پخش", pause = "توقف", listenWhileTranscribing = "می‌تونی صدای فایل رو همین‌جا گوش بدی",
+    waitingForText = "رسید به بخشی که هنوز تبدیل نشده؛ منتظر می‌مونه تا ادامه‌ش تبدیل بشه…",
     rewind = "۱۰ ثانیه عقب", forward = "۱۰ ثانیه جلو", speed = "سرعت پخش",
     updates = "به‌روزرسانی", checkNow = "بررسی نسخه‌ی جدید", autoCheck = "بررسی خودکار (روزی یک بار)",
     autoCheckHint = "فقط شماره‌ی آخرین نسخه از گیت‌هاب خونده می‌شه؛ هیچ صدا یا متنی از گوشی بیرون نمی‌ره.", checking = "در حال بررسی…",
@@ -206,7 +228,7 @@ val EnStrings = Strings(
     qBalancedHint = "Beam 3 with your personal dictionary; right for most files",
     qAccurateHint = "Beam 8 (the maximum) with your personal dictionary; slowest, fewest mistakes",
     theme = "Theme", tSystem = "System", tDark = "Dark", tLight = "Light",
-    colors = "Color", accentNames = listOf("Dynamic", "Ocean", "Violet", "Emerald", "Rose", "Amber"),
+    colors = "Color", accentNames = listOf("Nest", "Dynamic", "Ocean", "Violet", "Emerald", "Rose", "Amber"),
     language = "App language",
     dictionary = "Personal dictionary", dictionaryHint = "Words you corrected; they help the model on your next files. Tap a word to remove it.",
     dictionaryEmpty = "No corrections yet. Long-press any word in a transcript.", clear = "Clear all",
@@ -225,6 +247,14 @@ val EnStrings = Strings(
     queued = "Queued", openProgress = "Show", doneNotif = "Transcription finished", failedNotif = "Transcription failed", notifChannel = "Transcription",
     about = "About",
     aboutText = "AVA — Persian Voice to Text\nby Arian Zoraghy Khajeh (heab1920)\narianrobn17@gmail.com\nPowered by TinyASR (Telegram) • GPL-3.0",
+    aboutLead = "AVA turns Persian audio files into text, fully offline",
+    aboutMaker = "Crafted with care by Arian Zoraghy Khajeh",
+    brandName = "HeabNest", brandTagline = "A nest for useful ideas",
+    telegram = "Telegram channel", instagram = "Instagram", github = "GitHub",
+    supportUsdt = "Support (USDT - TRC20)", supportHint = "Tap the address to copy it",
+    poweredBy = "Powered by TinyASR (Telegram) • GPL-3.0", contactEmail = "Email",
+    play = "Play", pause = "Pause", listenWhileTranscribing = "You can listen to the file right here",
+    waitingForText = "Reached the part not transcribed yet; waiting for the rest to be transcribed…",
     rewind = "Back 10 s", forward = "Forward 10 s", speed = "Playback speed",
     updates = "Updates", checkNow = "Check for updates", autoCheck = "Check automatically (once a day)",
     autoCheckHint = "Only the latest version number is read from GitHub; no audio or text leaves your phone.", checking = "Checking…",

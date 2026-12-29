@@ -26,16 +26,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
@@ -90,7 +94,7 @@ fun AvaApp(incoming: MutableState<Uri?>) {
         val sc = if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         sc.primary to sc.tertiary
     } else {
-        val a = if (accent == Accent.DYNAMIC) Accent.OCEAN else accent
+        val a = if (accent == Accent.DYNAMIC) Accent.NEST else accent
         if (dark) Color(a.darkMain) to Color(a.darkSecond) else Color(a.lightMain) to Color(a.lightSecond)
     }
     val pal = remember(dark, main, second) { buildPalette(dark, main, second) }
@@ -414,19 +418,20 @@ fun SettingsScreen() {
             Spacer(Modifier.height(10.dp))
             val dark = AvaPrefs.pal.dark
             val accents = Accent.values().filter { it != Accent.DYNAMIC || Accent.dynamicSupported }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 accents.forEach { a ->
                     val on = AvaPrefs.accent == a
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                        .clickable { AvaPrefs.accent = a; AvaPrefs.save(ctx) }.padding(4.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(46.dp).clip(RoundedCornerShape(12.dp))
+                        .clickable { AvaPrefs.chooseAccent(ctx, a) }.padding(4.dp)) {
                         val brush = if (a == Accent.DYNAMIC) Brush.sweepGradient(listOf(Color(0xFF3B9BFF), Color(0xFFA78BFA), Color(0xFFFB7185), Color(0xFFFBBF24), Color(0xFF34D399), Color(0xFF3B9BFF)))
                             else Brush.linearGradient(if (dark) listOf(Color(a.darkMain), Color(a.darkSecond)) else listOf(Color(a.lightMain), Color(a.lightSecond)))
-                        Box(Modifier.size(38.dp).clip(CircleShape).background(brush)
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(brush)
                             .border(if (on) 3.dp else 1.dp, if (on) Fg else Border, CircleShape), contentAlignment = Alignment.Center) {
-                            if (on) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            if (on) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.height(4.dp))
-                        Text(accentLabel(a), color = if (on) Fg else Muted, fontSize = 10.sp, textAlign = TextAlign.Center)
+                        Text(accentLabel(a), color = if (on) Fg else Muted, fontSize = 10.sp, textAlign = TextAlign.Center, maxLines = 1)
                     }
                 }
             }
@@ -466,11 +471,79 @@ fun SettingsScreen() {
             Text(L.modelInfo, color = Muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth())
         }
         Spacer(Modifier.height(14.dp))
-        GlassCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { AvaLogo(26) }
-            Spacer(Modifier.height(6.dp))
-            SectionTitle(L.about)
-            Text(L.aboutText + "\n" + "v" + appVersion(ctx), color = Muted, fontSize = 13.sp, lineHeight = 22.sp, modifier = Modifier.fillMaxWidth())
+        AboutCard()
+    }
+}
+/** Opens a public link (Telegram, Instagram, GitHub) in the browser; silent if no browser is available. */
+private fun openLink(ctx: Context, url: String) {
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+@Composable
+fun LinkRow(icon: ImageVector, label: String, value: String, url: String) {
+    val ctx = LocalContext.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { openLink(ctx, url) }.padding(vertical = 7.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconTile(icon, 38)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), horizontalAlignment = ColStart) {
+            Text(label, color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(value, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = Muted, modifier = Modifier.size(18.dp))
+    }
+}
+/** The About card: AVA under its maker's brand HeabNest, with channels and the optional USDT support address. */
+@Composable
+fun AboutCard() {
+    val ctx = LocalContext.current
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painterResource(R.drawable.ava_icon), "AVA", Modifier.size(84.dp).clip(RoundedCornerShape(22.dp)))
+            Spacer(Modifier.height(10.dp))
+            Text(L.appName, color = Fg, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("v" + appVersion(ctx), color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text(L.aboutLead, color = Muted, fontSize = 13.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = Border)
+        Spacer(Modifier.height(14.dp))
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painterResource(R.drawable.heabnest_logo), "HeabNest", Modifier.size(96.dp).clip(RoundedCornerShape(20.dp))
+                .border(1.dp, Border, RoundedCornerShape(20.dp)))
+            Spacer(Modifier.height(8.dp))
+            Text(L.brandName, color = Fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(L.brandTagline, color = Cyan, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(L.aboutMaker, color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.height(10.dp))
+        LinkRow(Icons.Filled.Send, L.telegram, "@heabnest", "https://t.me/heabnest")
+        LinkRow(Icons.Filled.PhotoCamera, L.instagram, "@heabnest", "https://instagram.com/heabnest")
+        LinkRow(Icons.Filled.Code, L.github, "github.com/Heab1920/ava", "https://github.com/Heab1920/ava")
+        Spacer(Modifier.height(8.dp))
+        HorizontalDivider(color = Border)
+        Spacer(Modifier.height(12.dp))
+        // Support address: tap to copy the full address to the clipboard.
+        Text(L.supportUsdt, color = Fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(6.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card2).border(1.dp, Border, RoundedCornerShape(12.dp))
+            .clickable {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("USDT TRC20", "TTNEbeaiTe65dho6BHGwUQfVLeLo5eq2K7"))
+                Toast.makeText(ctx, L.copied, Toast.LENGTH_SHORT).show()
+            }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text("TTNEbeaiTe65dho6BHGwUQfVLeLo5eq2K7", color = Cyan, fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(L.supportHint, color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = Border)
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("arianrobn17@gmail.com", color = Muted, fontSize = 12.sp)
+            Text(L.poweredBy, color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
         }
     }
 }
@@ -542,11 +615,23 @@ fun Waveform(modifier: Modifier = Modifier, progress: Float = 1f, animated: Bool
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TranscribingScreen(onBack: () -> Unit) {
     val cur = Transcriber.current
     val progress = Transcriber.progress
     val words = Transcriber.liveWords
+    val ctx = LocalContext.current
+    val clip = remember(cur?.uri) { ClipPlayer(ctx.applicationContext, cur?.uri?.toString()) }
+    DisposableEffect(cur?.uri) { onDispose { clip.release() } }
+    // Playback may only go as far as the engine has transcribed; it resumes by itself as more text arrives.
+    LaunchedEffect(Transcriber.readySec) { clip.updateLimit((Transcriber.readySec * 1000).toLong()) }
+    LaunchedEffect(clip.playing) {
+        while (clip.playing) { clip.tick(); delay(80) }
+    }
+    val spoken = if (clip.playing || clip.posMs > 0) words.indexOfLast { it.start <= clip.posMs / 1000.0 } else -1
+    // Set when the user picks a spot on the player slider: the live text scrolls to that spot.
+    var revealMs by remember { mutableLongStateOf(-1L) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(500); now = System.currentTimeMillis() } }
     val elapsed = if (Transcriber.startedAt > 0) (now - Transcriber.startedAt) / 1000 else 0
@@ -567,6 +652,36 @@ fun TranscribingScreen(onBack: () -> Unit) {
                     Text("${L.processing} • ${qualityLabel(AvaPrefs.quality)}" + if (more > 0) " • +$more ${L.queued}" else "", color = Muted, fontSize = 12.sp)
                 }
             }
+        }
+        Spacer(Modifier.height(12.dp))
+        // Listen to the file while it is being transcribed; only the word being heard right now lights up below.
+        GlassCard(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { clip.toggle() }, enabled = cur != null && (clip.limitMs > 0 || clip.playing)) {
+                    Icon(if (clip.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (clip.playing) L.pause else L.play,
+                        tint = if (cur != null && (clip.limitMs > 0 || clip.playing)) Cyan else Muted, modifier = Modifier.size(32.dp)) }
+                Spacer(Modifier.width(4.dp))
+                Column(Modifier.weight(1f), horizontalAlignment = ColStart) {
+                    Text(if (clip.waiting) L.waitingForText else L.listenWhileTranscribing, color = if (clip.waiting) Cyan else Fg, fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${Export.fmt(clip.posMs / 1000.0)} / ${Export.fmt(if (clip.durMs > 0) clip.durMs / 1000.0 else 0.0)}", color = Muted, fontSize = 11.sp)
+                }
+                Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp, Border, RoundedCornerShape(50)).clickable(enabled = cur != null) { clip.cycleSpeed() }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text("${if (clip.speed % 1f == 0f) clip.speed.toInt().toString() else clip.speed.toString()}×", color = Cyan, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold) }
+            }
+            val frac = if (clip.durMs > 0) (clip.posMs.toFloat() / clip.durMs).coerceIn(0f, 1f) else 0f
+            // The track past the transcribed part is dimmed and cannot be dragged into: seekTo clamps to clip.limitMs.
+            val limitFrac = if (clip.durMs > 0) (clip.limitMs.toFloat() / clip.durMs).coerceIn(0f, 1f) else 0f
+            val canPlay = cur != null && clip.durMs > 0 && clip.limitMs > 0
+            Slider(value = frac, onValueChange = { val ms = (it * clip.durMs).toLong(); clip.seekTo(ms); revealMs = ms },
+                onValueChangeFinished = { clip.play() },
+                enabled = canPlay,
+                colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan, inactiveTrackColor = AvaPrefs.pal.track,
+                    disabledThumbColor = Muted, disabledActiveTrackColor = Cyan.copy(alpha = .5f), disabledInactiveTrackColor = AvaPrefs.pal.track),
+                track = { st -> ClipTrack(st, limitFrac, canPlay, AvaPrefs.pal) },
+                modifier = Modifier.fillMaxWidth().height(24.dp))
         }
         Spacer(Modifier.height(12.dp))
         GlassCard(Modifier.fillMaxWidth()) {
@@ -596,15 +711,40 @@ fun TranscribingScreen(onBack: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         GlassCard(Modifier.fillMaxWidth().weight(1f)) {
-            val tail = if (words.size > 300) words.subList(words.size - 300, words.size) else words
-            val text = remember(words.size) { tail.joinToString(" ") { it.text } }
-            val scroll = rememberScrollState()
-            // Follow the newest words as they arrive.
-            LaunchedEffect(words.size) { scroll.animateScrollTo(scroll.maxValue) }
-            LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-            Text(text.ifBlank { L.listening }, color = Fg, fontSize = 16.sp, lineHeight = 26.sp,
-                style = TextStyle(textDirection = TextDirection.Rtl),
-                modifier = Modifier.fillMaxWidth().verticalScroll(scroll), textAlign = TextAlign.Right)
+            val pal = AvaPrefs.pal
+            // No automatic scrolling while new words arrive; the text only moves when the user seeks with the slider.
+            val paras = remember(words.size) { liveParas(words) }
+            val listState = rememberLazyListState()
+            val scope = rememberCoroutineScope()
+            fun reveal(ms: Long) {
+                val sec = ms / 1000.0
+                val wi = words.indexOfLast { it.start <= sec && !it.text.contains("\n") }
+                if (wi < 0 || paras.isEmpty()) return
+                val pi = paras.indexOfFirst { wi in it.second }
+                if (pi >= 0) scope.launch { listState.scrollToItem(pi) }
+            }
+            LaunchedEffect(revealMs) { if (revealMs >= 0) reveal(revealMs) }
+            if (words.isEmpty()) Text(L.listening, color = Fg, fontSize = 16.sp, lineHeight = 26.sp, textAlign = TextAlign.Right,
+                modifier = Modifier.fillMaxWidth())
+            else LazyColumn(Modifier.fillMaxWidth(), state = listState) {
+                itemsIndexed(paras) { _, (_, idxs) ->
+                    val annotated = paraAnnotated(words, idxs, spoken, emptySet(), -1, pal)
+                    val annState = rememberUpdatedState(annotated)
+                    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+                    Text(annotated, color = Fg, fontSize = 16.sp, lineHeight = 26.sp,
+                        style = TextStyle(textDirection = TextDirection.Rtl, textAlign = TextAlign.Right),
+                        onTextLayout = { layout = it },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).pointerInput(idxs) {
+                            // Tap a word to play from that word, the same way the finished transcript works.
+                            detectTapGestures { pos ->
+                                val l = layout ?: return@detectTapGestures
+                                val off = l.getOffsetForPosition(pos)
+                                val wi = annState.value.getStringAnnotations("WORD", off, off).firstOrNull()?.item?.toIntOrNull()
+                                if (wi != null && wi in words.indices) clip.playFrom((words[wi].start * 1000).toLong())
+                            }
+                        })
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = { Transcriber.cancelCurrent() }, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(50),
@@ -956,6 +1096,55 @@ fun WordChip(label: String, on: Boolean, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Player track for the transcribing screen. It is drawn in the same coordinates as the Material slider's
+ * track (the slider lays the track slot out exactly as wide as the space between the thumb centres), so
+ * [limitFrac] and the thumb line up: audio up to the limit is bright, the not-yet-transcribed rest is dim
+ * with a small stop bar at the exact point where transcription has reached.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClipTrack(st: SliderState, limitFrac: Float, enabled: Boolean, pal: Palette) {
+    val frac = st.value.coerceIn(0f, 1f)
+    val lim = limitFrac.coerceIn(0f, 1f)
+    Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+        val cy = size.height / 2
+        val w = size.width
+        val h = 4.dp.toPx()
+        fun line(from: Float, to: Float, color: Color) {
+            if (to <= from) return
+            drawLine(color, Offset(w * from, cy), Offset(w * to, cy), strokeWidth = h, cap = StrokeCap.Round)
+        }
+        if (!enabled) { line(0f, 1f, pal.track.copy(alpha = .6f)); return@Canvas }
+        // Transcribed part in the normal track color; the played part in the accent color.
+        line(0f, lim, pal.track)
+        line(0f, minOf(frac, lim), pal.blue)
+        // Everything past the transcribed edge is clearly muted and cannot be dragged into.
+        if (lim < 1f) {
+            line(lim, 1f, pal.track.copy(alpha = .35f))
+            // Stop bar at the exact point where transcription has reached.
+            val x = w * lim
+            drawLine(pal.muted, Offset(x, cy - 7.dp.toPx()), Offset(x, cy + 7.dp.toPx()), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
+        }
+    }
+}
+/** Live words grouped into paragraphs: a new paragraph starts at a break marker, after a 1.5 s pause or every 30 s. */
+fun liveParas(words: List<Word>): List<Pair<Double, List<Int>>> {
+    val out = mutableListOf<Pair<Double, List<Int>>>()
+    var cur = mutableListOf<Int>(); var startT = 0.0; var lastEnd = 0.0
+    words.forEachIndexed { i, w ->
+        if (w.text.contains("\n")) {
+            if (cur.isNotEmpty()) { out += startT to cur; cur = mutableListOf() }
+        } else {
+            if (cur.isEmpty()) startT = w.start
+            else if (w.start - lastEnd > 1.5 || w.end - startT >= 30) { out += startT to cur; cur = mutableListOf(); startT = w.start }
+            cur += i; lastEnd = w.end
+        }
+    }
+    if (cur.isNotEmpty()) out += startT to cur
+    return out
+}
+/** Transcript paragraph: the current word is highlighted solid; search matches keep their own colors. */
 fun paraAnnotated(words: List<Word>, idxs: List<Int>, currentWord: Int, matchSet: Set<Int>, currentMatchWord: Int, pal: Palette): AnnotatedString =
     buildAnnotatedString {
         pushStyle(ParagraphStyle(textAlign = TextAlign.Right, textDirection = TextDirection.Rtl))
@@ -963,7 +1152,7 @@ fun paraAnnotated(words: List<Word>, idxs: List<Int>, currentWord: Int, matchSet
             if (n > 0) append(" ")
             val w = words[idx].text
             val style = when {
-                idx == currentWord -> SpanStyle(color = Color.White, background = pal.blue, fontWeight = FontWeight.Bold)
+                idx == currentWord -> SpanStyle(color = pal.onAccent, background = pal.blue, fontWeight = FontWeight.Bold)
                 idx == currentMatchWord -> SpanStyle(color = Color.Black, background = Color(0xFFFFB020), fontWeight = FontWeight.Bold)
                 idx in matchSet -> SpanStyle(color = Color.Black, background = Color(0xFFFFE082))
                 w.any { it in 'A'..'Z' || it in 'a'..'z' } -> SpanStyle(color = pal.cyan, fontWeight = FontWeight.Medium)

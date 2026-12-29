@@ -1,4 +1,14 @@
 # Changelog
+## 1.3.3
+### New
+- HeabNest brand: new AVA logo (orange AVA + audio waveform + nest) as an adaptive icon on a warm cream background, with a themed monochrome variant; the in-app logo and About card use the new artwork.
+- Default color is now HeabNest burnt orange ("Nest"), with a neutral charcoal / warm cream base so the accent stays clean. Other colors remain; anyone who never picked a color moves to Nest.
+- About: HeabNest brand and tagline, Telegram / Instagram / GitHub links that open in the browser, and the USDT (TRC20) support address (tap to copy).
+- Transcribing screen: listen to the file while it is being transcribed (play/pause, speed, seek). Playback and the seek bar stop at the part already transcribed; the rest is dimmed with a marker at the exact edge, and playback waits there and continues by itself as more text arrives.
+- Tap any word in the live text to play from that word, like the finished transcript; only the word being played is highlighted.
+- The live text no longer scrolls by itself; picking a spot on the player bar scrolls the text to that spot and plays from there. Live text is laid out in paragraphs.
+### Fixes
+- Color list order: Nest is first, then Dynamic and the rest, with labels matching the swatches.
 
 ## 1.2.0 (test build)
 

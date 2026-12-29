@@ -65,6 +65,10 @@ object Transcriber {
     val liveWords = mutableStateListOf<Word>()
     var progress by mutableFloatStateOf(0f)
     var startedAt by mutableLongStateOf(0L)
+    /** Seconds of the current file the engine has already decoded into text (playback may not go past this). */
+    var readySec by mutableDoubleStateOf(0.0)
+    /** Length of the current file in seconds, 0 until known. */
+    var totalSec by mutableDoubleStateOf(0.0)
     /** Set when a file finishes, so the screen can open it. Cleared by the screen. */
     var finished by mutableStateOf<HistoryItem?>(null)
     var lastError by mutableStateOf<String?>(null)
@@ -123,6 +127,7 @@ class TranscribeService : Service() {
         Transcriber.token = token
         Transcriber.current = job
         Transcriber.liveWords.clear(); Transcriber.progress = 0f; Transcriber.startedAt = System.currentTimeMillis()
+        Transcriber.readySec = 0.0; Transcriber.totalSec = 0.0
         Transcriber.lastCancelled = false
         notifyProgress(job, 0f, force = true)
         val q = AvaPrefs.quality
@@ -131,11 +136,19 @@ class TranscribeService : Service() {
         try {
             val words = withContext(Dispatchers.IO) {
                 val dur = Engine.duration(app, job.uri)
+                scope.launch { Transcriber.totalSec = dur }
                 val ws = Engine.transcribe(app, job.uri, "fa", bias, q.beam, token,
-                    onWords = { ws -> scope.launch { Transcriber.liveWords.addAll(ws) } },
+                    onWords = { ws -> scope.launch {
+                        Transcriber.liveWords.addAll(ws)
+                        // The transcribed part ends exactly where the last emitted word ends, so the player's
+                        // limit lines up with the text the user can actually see.
+                        val end = ws.filter { !it.text.contains("\n") }.maxOfOrNull { it.end } ?: 0.0
+                        if (end > Transcriber.readySec) Transcriber.readySec = end
+                    } },
                     onProgress = { p -> scope.launch { Transcriber.progress = p; notifyProgress(job, p) } })
                 dur to ws
             }
+            Transcriber.readySec = words.first
             val item = HistoryItem(System.currentTimeMillis(), job.name, job.uri.toString(), "fa", words.first, System.currentTimeMillis(), words.second)
             HistoryStore.add(app, item)
             Transcriber.finished = item

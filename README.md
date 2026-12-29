@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/logo.webp" width="140" alt="لوگوی آوا" />
+<img src="docs/images/icon.png" width="140" alt="لوگوی آوا" />
 
 # آوا | AVA
 
@@ -18,7 +18,9 @@
 آوا فایل صوتی فارسی را روی خود گوشی به متن تبدیل می‌کند؛ **بدون اینترنت، بدون ارسال فایل به سرور و بدون هزینه**. برای دانشجوهایی ساخته شده که می‌خواهند از صدای کلاس، متن و جزوه داشته باشند.
 
 <div align="center">
-<img src="docs/images/android-ui.webp" width="300" alt="محیط برنامه‌ی آوا" />
+<img src="docs/images/screenshot-home.png" width="240" alt="صفحه‌ی اصلی آوا" />
+<img src="docs/images/screenshot-transcribing.png" width="240" alt="در حال تبدیل" />
+<img src="docs/images/screenshot-transcript.png" width="240" alt="متن تبدیل‌شده" />
 </div>
 
 ## ✨ امکانات

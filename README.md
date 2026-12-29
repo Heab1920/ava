@@ -57,7 +57,7 @@
 - 🐛 باگ یا پیشنهاد را در [Issues](https://github.com/Heab1920/ava/issues) بنویسید.
 - 📣 آوا را به هم‌کلاسی‌هایتان معرفی کنید.
 
-*لینک حمایت مالی به‌زودی اضافه می‌شود.*
+USDT (TRC20): `TTNEbeaiTe65dho6BHGwUQfVLeLo5eq2K7`
 
 ## 🛠️ ساخت از سورس
 

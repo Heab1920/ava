@@ -29,14 +29,15 @@ JNIEXPORT jstring JNICALL Java_com_heab1920_ava_TinyAsr_nativeLoad(JNIEnv*env,jo
  (*env)->ReleaseStringUTFChars(env,asr,a);(*env)->ReleaseStringUTFChars(env,vad,v);(*env)->ReleaseStringUTFChars(env,para,p);
  return (*env)->NewStringUTF(env,g_models?"":g_err);
 }
-JNIEXPORT jstring JNICALL Java_com_heab1920_ava_TinyAsr_nativeNewFile(JNIEnv*env,jobject thiz,jstring lang,jstring keywords){
+JNIEXPORT jstring JNICALL Java_com_heab1920_ava_TinyAsr_nativeNewFile(JNIEnv*env,jobject thiz,jstring lang,jstring keywords,jint beam){
  if(!g_models) return (*env)->NewStringUTF(env,"Model not loaded");
  if(g_file){tinyasr_file_free(g_file);g_file=NULL;}
  const char*l=(*env)->GetStringUTFChars(env,lang,NULL);
  const char*k=keywords?(*env)->GetStringUTFChars(env,keywords,NULL):NULL;
  g_err[0]=0;
  { int big=pin_big(); tinyasr_set_threads(g_models,big>0?big:4); }
- g_file=tinyasr_file_new(g_models,l,1,g_err,sizeof g_err); /* beam=1 greedy: fastest */
+ if(beam<1)beam=1; if(beam>8)beam=8;
+ g_file=tinyasr_file_new(g_models,l,(uint32_t)beam,g_err,sizeof g_err); /* 1 greedy (fast) .. 4 default (accurate) */
  if(g_file&&k&&k[0]) tinyasr_file_set_context(g_file,k,NULL,NULL,0);
  (*env)->ReleaseStringUTFChars(env,lang,l); if(k)(*env)->ReleaseStringUTFChars(env,keywords,k);
  return (*env)->NewStringUTF(env,g_file?"":g_err);

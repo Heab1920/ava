@@ -32,13 +32,13 @@ object Engine {
         } catch (e: Exception) { 0.0 } finally { ex.release() }
     }
     /** Decodes via MediaCodec, resamples to 16k mono, streams words. onProgress(fractionOfFileDecoded) */
-    fun transcribe(ctx: Context, uri: Uri, lang: String, keywords: String,
+    fun transcribe(ctx: Context, uri: Uri, lang: String, keywords: String, beam: Int,
                    onWords: (List<Word>) -> Unit, onProgress: (Float) -> Unit): List<Word> {
         cancelled = false
         val (asr, vad, para) = ensureModels(ctx)
         val err = TinyAsr.nativeLoad(asr.absolutePath, vad.absolutePath, para.absolutePath)
         require(err.isEmpty()) { "Model load failed: $err" }
-        val err2 = TinyAsr.nativeNewFile(lang, keywords)
+        val err2 = TinyAsr.nativeNewFile(lang, keywords, beam.coerceIn(1, 8))
         require(err2.isEmpty()) { err2 }
         val all = mutableListOf<Word>()
         fun drain() {

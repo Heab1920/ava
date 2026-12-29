@@ -14,30 +14,33 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.text.ClickableText
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.*
 import org.json.*
 import java.io.File
 import kotlin.math.*
 
-val Bg = Color(0xFF040B1E); val Card = Color(0xFF0A1730); val Card2 = Color(0xFF0D1E3D)
-val Blue = Color(0xFF1E90FF); val Cyan = Color(0xFF22D3EE); val Muted = Color(0xFF8FA8C8)
-val Border = Color(0xFF1D3A66)
+// Colors (Bg, Card, Fg, …) and UI strings (L.*) live in Prefs.kt and follow the chosen theme / language.
 
 enum class Screen { Home, Files, History, Settings, Transcribing, Transcript }
 
@@ -88,7 +91,23 @@ fun saveHistory(ctx: Context, items: List<HistoryItem>) {
 @Composable
 fun AvaApp(incoming: MutableState<Uri?>) {
     val ctx = LocalContext.current
+    remember { AvaPrefs.load(ctx); true }
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (AvaPrefs.theme) { ThemeMode.SYSTEM -> systemDark; ThemeMode.DARK -> true; ThemeMode.LIGHT -> false }
+    AvaPrefs.pal = if (dark) DarkPalette else LightPalette
+    val pal = AvaPrefs.pal
+    val view = LocalView.current
+    SideEffect {
+        (ctx as? android.app.Activity)?.window?.let { w ->
+            @Suppress("DEPRECATION") run { w.statusBarColor = pal.bgTop.toArgb(); w.navigationBarColor = pal.nav.toArgb() }
+            WindowCompat.getInsetsController(w, view).apply {
+                isAppearanceLightStatusBars = !pal.dark; isAppearanceLightNavigationBars = !pal.dark
+            }
+        }
+    }
+
     var screen by remember { mutableStateOf(Screen.Home) }
+    // Base biasing terms; the personal dictionary (words the user corrected) is added on top at transcription time.
     var keywords by remember { mutableStateOf("پرستاری داروشناسی قلبی عروقی آنژین anesthesia pharmacology nursing") }
     val history = remember { mutableStateListOf<HistoryItem>().apply { addAll(loadHistory(ctx)) } }
     var current by remember { mutableStateOf<HistoryItem?>(null) }
@@ -115,10 +134,12 @@ fun AvaApp(incoming: MutableState<Uri?>) {
     fun startTranscribe(uri: Uri) {
         val name = fileName(ctx, uri); transcribingName = name
         liveWords.clear(); progress = 0f; startedAt = System.currentTimeMillis(); screen = Screen.Transcribing
+        val beam = AvaPrefs.quality.beam
+        val bias = (listOf(keywords) + AvaPrefs.dictionary.take(120)).joinToString(" ")
         scope.launch(Dispatchers.IO) {
             try {
                 val dur = Engine.duration(ctx, uri)
-                val words = Engine.transcribe(ctx, uri, "fa", keywords,
+                val words = Engine.transcribe(ctx, uri, "fa", bias, beam,
                     onWords = { ws -> scope.launch(Dispatchers.Main) { liveWords.addAll(ws) } },
                     onProgress = { p -> scope.launch(Dispatchers.Main) { progress = p } })
                 val item = HistoryItem(System.currentTimeMillis(), name, uri.toString(), "fa", dur, System.currentTimeMillis(), words)
@@ -126,11 +147,17 @@ fun AvaApp(incoming: MutableState<Uri?>) {
                     history.add(0, item); val snap = history.toList(); scope.launch(Dispatchers.IO) { saveHistory(ctx, snap) }; current = item; screen = Screen.Transcript
                 }
             } catch (e: InterruptedException) {
-                withContext(Dispatchers.Main) { screen = Screen.Home; Toast.makeText(ctx, "Cancelled", Toast.LENGTH_SHORT).show() }
+                withContext(Dispatchers.Main) { screen = Screen.Home; Toast.makeText(ctx, L.cancelled, Toast.LENGTH_SHORT).show() }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { screen = Screen.Home; Toast.makeText(ctx, "Error: ${e.message}", Toast.LENGTH_LONG).show() }
+                withContext(Dispatchers.Main) { screen = Screen.Home; Toast.makeText(ctx, "${L.error}: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }
+    }
+    fun updateItem(updated: HistoryItem) {
+        val i = history.indexOfFirst { it.id == updated.id }
+        if (i >= 0) history[i] = updated
+        current = updated
+        val snap = history.toList(); scope.launch(Dispatchers.IO) { saveHistory(ctx, snap) }
     }
     LaunchedEffect(incoming.value) { incoming.value?.let { startTranscribe(it); incoming.value = null } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -138,15 +165,19 @@ fun AvaApp(incoming: MutableState<Uri?>) {
             startTranscribe(uri) }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary = Blue, background = Bg, surface = Card, onBackground = Color.White, onSurface = Color.White)) {
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF06122B), Bg, Color(0xFF02061A))))) {
+    val scheme = if (pal.dark) darkColorScheme(primary = pal.blue, background = pal.bg, surface = pal.card, onBackground = pal.fg, onSurface = pal.fg)
+                 else lightColorScheme(primary = pal.blue, background = pal.bg, surface = pal.card, onBackground = pal.fg, onSurface = pal.fg)
+    val dir = if (AvaPrefs.lang == UiLang.FA) LayoutDirection.Rtl else LayoutDirection.Ltr
+    MaterialTheme(colorScheme = scheme) {
+      CompositionLocalProvider(LocalLayoutDirection provides dir) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(pal.bgTop, pal.bg, pal.bgBottom)))) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
                     if (screen in tabs) {
                         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                             when (tabs[page]) {
                                 Screen.Home -> HomeScreen(history, { picker.launch(arrayOf("audio/*")) },
-                                    onOpen = { current = it; screen = Screen.Transcript })
+                                    onOpen = { current = it; screen = Screen.Transcript }, onSeeAll = { goTab(Screen.History) })
                                 Screen.Files -> FilesScreen(history, onBrowse = { picker.launch(arrayOf("audio/*")) },
                                     onOpen = { current = it; screen = Screen.Transcript })
                                 Screen.History -> HistoryScreen(history, onOpen = { current = it; screen = Screen.Transcript },
@@ -157,14 +188,15 @@ fun AvaApp(incoming: MutableState<Uri?>) {
                         }
                     } else when (screen) {
                         Screen.Transcribing -> TranscribingScreen(transcribingName, progress, liveWords, startedAt) { Engine.cancelled = true }
-                        Screen.Transcript -> current?.let { TranscriptScreen(it) { goTab(Screen.Home) } }
-                            ?: HomeScreen(history, { picker.launch(arrayOf("audio/*")) }, { current = it; screen = Screen.Transcript })
+                        Screen.Transcript -> current?.let { TranscriptScreen(it, onUpdate = { u -> updateItem(u) }) { goTab(Screen.Home) } }
+                            ?: HomeScreen(history, { picker.launch(arrayOf("audio/*")) }, { current = it; screen = Screen.Transcript }, { goTab(Screen.History) })
                         else -> {}
                     }
                 }
                 if (screen in tabs) BottomNav(screen) { goTab(it) }
             }
         }
+      }
     }
 }
 
@@ -176,27 +208,31 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
 
 @Composable
 fun AvaLogo(size: Int = 34) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("A", fontSize = size.sp, fontWeight = FontWeight.Bold, color = Color.White)
-        Canvas(Modifier.width((size * 1.1).toInt().dp).height(size.dp)) {
-            val pts = listOf(0.5f,0.35f,0.65f,0.2f,0.8f,0.95f,0.55f,0.75f,0.3f,0.5f)
-            val path = Path()
-            pts.forEachIndexed { i, y -> val x = this.size.width * i / (pts.size - 1)
-                if (i == 0) path.moveTo(x, this.size.height * y) else path.lineTo(x, this.size.height * y) }
-            drawPath(path, Brush.horizontalGradient(listOf(Blue, Cyan)), style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+    val blue = Blue; val cyan = Cyan
+    // The logo reads "A~A" left to right in both languages.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("A", fontSize = size.sp, fontWeight = FontWeight.Bold, color = Fg)
+            Canvas(Modifier.width((size * 1.1).toInt().dp).height(size.dp)) {
+                val pts = listOf(0.5f,0.35f,0.65f,0.2f,0.8f,0.95f,0.55f,0.75f,0.3f,0.5f)
+                val path = Path()
+                pts.forEachIndexed { i, y -> val x = this.size.width * i / (pts.size - 1)
+                    if (i == 0) path.moveTo(x, this.size.height * y) else path.lineTo(x, this.size.height * y) }
+                drawPath(path, Brush.horizontalGradient(listOf(blue, cyan)), style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+            }
+            Text("A", fontSize = size.sp, fontWeight = FontWeight.Bold, color = Fg)
         }
-        Text("A", fontSize = size.sp, fontWeight = FontWeight.Bold, color = Color.White)
     }
 }
 
 @Composable
-fun HomeScreen(history: List<HistoryItem>, onBrowse: () -> Unit, onOpen: (HistoryItem) -> Unit) {
+fun HomeScreen(history: List<HistoryItem>, onBrowse: () -> Unit, onOpen: (HistoryItem) -> Unit, onSeeAll: () -> Unit = {}) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(vertical = 18.dp)) {
         item {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 AvaLogo(36)
-                Text("Persian Voice to Text", color = Cyan, fontSize = 14.sp)
-                Text("آوا؛ تبدیل ویس به متن فارسی", color = Muted, fontSize = 13.sp)
+                Text(if (AvaPrefs.lang == UiLang.FA) "آوا" else "Persian Voice to Text", color = Cyan, fontSize = 14.sp)
+                Text(L.subtitle, color = Muted, fontSize = 13.sp)
             }
             Spacer(Modifier.height(18.dp))
             GlassCard(Modifier.fillMaxWidth()) {
@@ -206,21 +242,21 @@ fun HomeScreen(history: List<HistoryItem>, onBrowse: () -> Unit, onOpen: (Histor
                         Box(Modifier.size(64.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Blue, Color(0xFF0B3D91)))),
                             contentAlignment = Alignment.Center) { Icon(Icons.Filled.UploadFile, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
                         Spacer(Modifier.height(12.dp))
-                        Text("Drop your class recording here", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                        Text("MP3, M4A, WAV, OGG, MP4 — fully offline", color = Muted, fontSize = 13.sp)
+                        Text(L.dropTitle, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Fg, textAlign = TextAlign.Center)
+                        Text(L.dropFormats, color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
                         Spacer(Modifier.height(14.dp))
-                        Button(onClick = onBrowse, colors = ButtonDefaults.buttonColors(containerColor = Blue),
-                            shape = RoundedCornerShape(50)) { Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Browse files") }
+                        Button(onClick = onBrowse, colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Color.White),
+                            shape = RoundedCornerShape(50)) { Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text(L.browse) }
                     }
                 }
             }
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Recent files", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                Text("See all", color = Cyan, fontSize = 13.sp)
+                Text(L.recent, color = Fg, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Text(L.seeAll, color = Cyan, fontSize = 13.sp, modifier = Modifier.clickable { onSeeAll() })
             }
             Spacer(Modifier.height(10.dp))
-            if (history.isEmpty()) Text("No recordings yet. Pick a class voice file to begin.", color = Muted)
+            if (history.isEmpty()) Text(L.noRecordings, color = Muted)
         }
         items(history.take(6)) { item -> HistoryRow(item) { onOpen(item) }; Spacer(Modifier.height(10.dp)) }
     }
@@ -234,10 +270,10 @@ fun HistoryRow(item: HistoryItem, onClick: () -> Unit) {
                 Icon(Icons.Filled.GraphicEq, null, tint = Cyan) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                Text("${Export.fmt(item.durationSec)}  •  Persian  •  ${item.words.size} words", color = Muted, fontSize = 12.sp)
+                Text(item.name, color = Fg, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                Text("${Export.fmt(item.durationSec)}  •  ${L.persian}  •  ${item.words.count { !it.text.contains('\n') }} ${L.words}", color = Muted, fontSize = 12.sp)
             }
-            Icon(Icons.Filled.ChevronRight, null, tint = Muted)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Muted)
         }
     }
 }
@@ -246,14 +282,14 @@ fun HistoryRow(item: HistoryItem, onClick: () -> Unit) {
 fun FilesScreen(history: List<HistoryItem>, onBrowse: () -> Unit, onOpen: (HistoryItem) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
         item {
-            Text("Files", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(L.files, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Fg)
             Spacer(Modifier.height(6.dp))
-            Text("Pick a recording to transcribe, or open one you already converted.", color = Muted, fontSize = 13.sp)
+            Text(L.filesHint, color = Muted, fontSize = 13.sp)
             Spacer(Modifier.height(14.dp))
-            Button(onClick = onBrowse, colors = ButtonDefaults.buttonColors(containerColor = Blue),
-                shape = RoundedCornerShape(50)) { Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Browse files") }
+            Button(onClick = onBrowse, colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Color.White),
+                shape = RoundedCornerShape(50)) { Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text(L.browse) }
             Spacer(Modifier.height(18.dp))
-            if (history.isEmpty()) Text("No files yet.", color = Muted)
+            if (history.isEmpty()) Text(L.noFiles, color = Muted)
         }
         items(history) { item -> HistoryRow(item) { onOpen(item) }; Spacer(Modifier.height(10.dp)) }
     }
@@ -262,26 +298,80 @@ fun FilesScreen(history: List<HistoryItem>, onBrowse: () -> Unit, onOpen: (Histo
 @Composable
 fun HistoryScreen(history: List<HistoryItem>, onOpen: (HistoryItem) -> Unit, onDelete: (HistoryItem) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-        item { Text("History", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White); Spacer(Modifier.height(14.dp))
-            if (history.isEmpty()) Text("Nothing here yet.", color = Muted) }
+        item { Text(L.history, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Fg); Spacer(Modifier.height(14.dp))
+            if (history.isEmpty()) Text(L.nothingYet, color = Muted) }
         items(history) { item ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { HistoryRow(item) { onOpen(item) } }
-                IconButton(onClick = { onDelete(item) }) { Icon(Icons.Filled.Delete, null, tint = Color(0xFFFF6B81)) }
+                IconButton(onClick = { onDelete(item) }) { Icon(Icons.Filled.Delete, null, tint = AvaPrefs.pal.danger) }
             }
             Spacer(Modifier.height(10.dp))
         }
     }
 }
 
+/** A row of pill buttons; exactly one is selected. */
+@Composable
+fun Segmented(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Blue.copy(alpha = .08f))
+        .border(1.dp, Border, RoundedCornerShape(50)).padding(4.dp)) {
+        labels.forEachIndexed { i, label ->
+            val on = i == selected
+            Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(50))
+                .background(if (on) Blue else Color.Transparent).clickable { onSelect(i) },
+                contentAlignment = Alignment.Center) {
+                Text(label, color = if (on) Color.White else Fg, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+}
+
 @Composable
 fun SettingsScreen() {
+    val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().padding(18.dp).verticalScroll(rememberScrollState())) {
-        Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(L.settings, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Fg)
         Spacer(Modifier.height(16.dp))
+
         GlassCard(Modifier.fillMaxWidth()) {
-            Text("Model", color = Color.White, fontWeight = FontWeight.SemiBold)
-            Text("TinyASR en-fa • Offline • Persian\nModel ready ✓  •  No internet needed, audio never leaves your phone.", color = Muted, fontSize = 13.sp)
+            Text(L.quality, color = Fg, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            val qs = Quality.values().toList()
+            Segmented(qs.map { qualityLabel(it) }, qs.indexOf(AvaPrefs.quality)) { AvaPrefs.quality = qs[it]; AvaPrefs.save(ctx) }
+            Spacer(Modifier.height(8.dp))
+            Text(qualityHint(AvaPrefs.quality), color = Muted, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+
+        GlassCard(Modifier.fillMaxWidth()) {
+            Text(L.theme, color = Fg, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            val ts = ThemeMode.values().toList()
+            Segmented(ts.map { themeLabel(it) }, ts.indexOf(AvaPrefs.theme)) { AvaPrefs.theme = ts[it]; AvaPrefs.save(ctx) }
+            Spacer(Modifier.height(16.dp))
+            Text(L.language, color = Fg, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            val ls = UiLang.values().toList()
+            Segmented(listOf("فارسی", "English"), ls.indexOf(AvaPrefs.lang)) { AvaPrefs.lang = ls[it]; AvaPrefs.save(ctx) }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        GlassCard(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(L.dictionary, color = Fg, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (AvaPrefs.dictionary.isNotEmpty())
+                    TextButton(onClick = { AvaPrefs.dictionary.clear(); AvaPrefs.save(ctx) }) { Text(L.clear, color = AvaPrefs.pal.danger) }
+            }
+            Text(L.dictionaryHint, color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            if (AvaPrefs.dictionary.isEmpty()) Text(L.dictionaryEmpty, color = Muted, fontSize = 13.sp)
+            else Text(AvaPrefs.dictionary.joinToString("  •  "), color = Cyan, fontSize = 14.sp, lineHeight = 24.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+
+        GlassCard(Modifier.fillMaxWidth()) {
+            Text(L.model, color = Fg, fontWeight = FontWeight.SemiBold)
+            Text(L.modelInfo, color = Muted, fontSize = 13.sp)
         }
         Spacer(Modifier.height(14.dp))
         GlassCard(Modifier.fillMaxWidth()) {
@@ -297,6 +387,7 @@ fun Waveform(modifier: Modifier = Modifier, progress: Float = 1f, animated: Bool
         val tr = rememberInfiniteTransition(label = "w")
         tr.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "p").value
     } else 0f
+    val on = Cyan; val off = AvaPrefs.pal.track
     Canvas(modifier) {
         val bars = 72; val bw = size.width / bars
         for (i in 0 until bars) {
@@ -304,7 +395,7 @@ fun Waveform(modifier: Modifier = Modifier, progress: Float = 1f, animated: Bool
             val env = sin(PI * i / bars).toFloat().pow(0.7f)
             val h = size.height * env * (0.25f + 0.75f * abs(sin(i * 1.7f + t)).toFloat())
             val active = i.toFloat() / bars <= progress
-            drawLine(if (active) Cyan else Color(0xFF274B7A), Offset(x, (size.height - h) / 2), Offset(x, (size.height + h) / 2),
+            drawLine(if (active) on else off, Offset(x, (size.height - h) / 2), Offset(x, (size.height + h) / 2),
                 strokeWidth = bw * 0.55f, cap = StrokeCap.Round)
         }
     }
@@ -317,57 +408,60 @@ fun TranscribingScreen(name: String, progress: Float, words: List<Word>, started
     val elapsed = (now - startedAt) / 1000
     val remain = if (progress > 0.02f) (elapsed * (1 - progress) / progress).toLong() else 0
     Column(Modifier.fillMaxSize().padding(18.dp)) {
-        Text("Transcribing", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text(L.transcribing, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Fg, modifier = Modifier.align(Alignment.CenterHorizontally))
         Spacer(Modifier.height(16.dp))
         GlassCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Blue.copy(alpha = .18f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.GraphicEq, null, tint = Cyan) }
                 Spacer(Modifier.width(12.dp))
-                Column { Text(name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Processing • High accuracy • Offline", color = Muted, fontSize = 12.sp) }
+                Column { Text(name, color = Fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${L.processing} • ${qualityLabel(AvaPrefs.quality)}", color = Muted, fontSize = 12.sp) }
             }
         }
         Spacer(Modifier.height(14.dp))
         GlassCard(Modifier.fillMaxWidth()) {
             Waveform(Modifier.fillMaxWidth().height(110.dp), progress = 1f, animated = true)
             Spacer(Modifier.height(10.dp))
-            Text("${(progress * 100).toInt()}%", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("${(progress * 100).toInt()}%", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Fg)
             LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-                color = Cyan, trackColor = Color(0xFF16305C))
+                color = Cyan, trackColor = AvaPrefs.pal.track)
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${Export.fmt(elapsed.toDouble())} elapsed", color = Muted, fontSize = 12.sp)
-                Text(if (remain > 0) "~ ${Export.fmt(remain.toDouble())} left" else "estimating…", color = Muted, fontSize = 12.sp)
+                Text("${Export.fmt(elapsed.toDouble())} ${L.elapsed}", color = Muted, fontSize = 12.sp)
+                Text(if (remain > 0) "~ ${Export.fmt(remain.toDouble())} ${L.left}" else L.estimating, color = Muted, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(Cyan)); Spacer(Modifier.width(8.dp))
-            Text("Live transcript", color = Color.White, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f)); Text("Persian", color = Muted, fontSize = 12.sp)
+            Text(L.live, color = Fg, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f)); Text(L.persian, color = Muted, fontSize = 12.sp)
         }
         Spacer(Modifier.height(8.dp))
         GlassCard(Modifier.fillMaxWidth().weight(1f)) {
             val tail = if (words.size > 150) words.subList(words.size - 150, words.size) else words
             val text = remember(words.size) { tail.joinToString(" ") { it.text } }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Text(text.ifBlank { "در حال شنیدن…" }, color = Color.White, fontSize = 16.sp, lineHeight = 26.sp,
+                Text(text.ifBlank { L.listening }, color = Fg, fontSize = 16.sp, lineHeight = 26.sp,
                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), textAlign = TextAlign.Right)
             }
         }
         Spacer(Modifier.height(14.dp))
         OutlinedButton(onClick = onCancel, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(50),
-            border = BorderStroke(1.dp, Color(0xFFFF4D6D)), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B81))) {
-            Icon(Icons.Filled.Close, null); Spacer(Modifier.width(8.dp)); Text("Cancel") }
+            border = BorderStroke(1.dp, AvaPrefs.pal.danger), colors = ButtonDefaults.outlinedButtonColors(contentColor = AvaPrefs.pal.danger)) {
+            Icon(Icons.Filled.Close, null); Spacer(Modifier.width(8.dp)); Text(L.cancel) }
     }
 }
 
 @Composable
-fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
+fun TranscriptScreen(item: HistoryItem, onUpdate: (HistoryItem) -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
-    val words = remember(item) { item.words.filter { !it.text.contains("\n") } }
+    // "Clean" words = everything except the paragraph-break markers; cleanToOrig maps them back into item.words.
+    val cleanToOrig = remember(item) { item.words.indices.filter { !item.words[it].text.contains("\n") } }
+    val words = remember(item) { cleanToOrig.map { item.words[it] } }
     // Paragraphs as (startTime, clean word indices), ~30s chunks like Export.paragraphs
     val paras = remember(item) {
         val out = mutableListOf<Pair<Double, List<Int>>>()
@@ -394,10 +488,11 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
     var speed by remember { mutableFloatStateOf(1f) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFrac by remember { mutableFloatStateOf(0f) }
+    var editIdx by remember { mutableStateOf<Int?>(null) }
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
 
-    DisposableEffect(item) { onDispose { player?.release() } }
+    // Keyed on the id, so correcting a word (which makes a new item) does not tear down the player.
+    DisposableEffect(item.id) { onDispose { player?.release(); player = null } }
     LaunchedEffect(playing) {
         while (playing) { player?.let { posMs = it.currentPosition.toLong() }; delay(100) }
     }
@@ -411,7 +506,7 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
                 }
             } catch (e: Exception) {
                 player = null
-                Toast.makeText(ctx, "Audio file not available", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, L.audioMissing, Toast.LENGTH_SHORT).show()
             }
         }
         return player
@@ -471,9 +566,9 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
         if (uri != null) {
             try {
                 ctx.contentResolver.openOutputStream(uri)?.use { it.write(Export.bytes(item, pendingKind).first) }
-                Toast.makeText(ctx, "Saved ✓", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, L.saved, Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                Toast.makeText(ctx, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, "${L.saveFailed}: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -486,20 +581,20 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, null, tint = Color.White) }
-            Text("Transcript", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Fg) }
+            Text(L.transcript, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Fg)
             Spacer(Modifier.weight(1f))
             var menuOpen by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.Download, "Download", tint = Color.White) }
+                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.Download, L.download, tint = Fg) }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("Save TXT") }, onClick = { menuOpen = false; save("txt") })
-                    DropdownMenuItem(text = { Text("Save DOCX") }, onClick = { menuOpen = false; save("docx") })
-                    DropdownMenuItem(text = { Text("Copy to clipboard") }, onClick = {
+                    DropdownMenuItem(text = { Text(L.saveTxt) }, onClick = { menuOpen = false; save("txt") })
+                    DropdownMenuItem(text = { Text(L.saveDocx) }, onClick = { menuOpen = false; save("docx") })
+                    DropdownMenuItem(text = { Text(L.copy) }, onClick = {
                         menuOpen = false
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("AVA transcript", item.text))
-                        Toast.makeText(ctx, "Copied ✓", Toast.LENGTH_SHORT).show() })
+                        Toast.makeText(ctx, L.copied, Toast.LENGTH_SHORT).show() })
                 }
             }
         }
@@ -509,15 +604,15 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
                     Icon(Icons.Filled.GraphicEq, null, tint = Cyan) }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(item.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                    Text("Persian • English terms • ${Export.fmt(item.durationSec)}", color = Muted, fontSize = 12.sp)
+                    Text(item.name, color = Fg, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                    Text("${L.englishTerms} • ${Export.fmt(item.durationSec)}", color = Muted, fontSize = 12.sp)
                 }
-                Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF0E3B2E)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    Text("✓ Ready", color = Color(0xFF34D399), fontSize = 12.sp) }
+                Box(Modifier.clip(RoundedCornerShape(50)).background(AvaPrefs.pal.okBg).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Text(L.ready, color = AvaPrefs.pal.ok, fontSize = 12.sp) }
             }
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Search in transcript…", color = Muted) },
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text(L.search, color = Muted) },
             leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
             trailingIcon = {
                 if (query.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -530,8 +625,11 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
             },
             singleLine = true, shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Blue, unfocusedBorderColor = Border,
-                focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedContainerColor = Card, unfocusedContainerColor = Card))
-        Spacer(Modifier.height(12.dp))
+                focusedTextColor = Fg, unfocusedTextColor = Fg, focusedContainerColor = Card, unfocusedContainerColor = Card))
+        Spacer(Modifier.height(6.dp))
+        Text(L.longPressHint, color = Muted, fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
+        val pal = AvaPrefs.pal
         LazyColumn(Modifier.weight(1f), state = listState) {
             itemsIndexed(paras) { _, (t, idxs) ->
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -539,16 +637,25 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
                         Text(Export.fmt(t), color = Cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clickable { playFromMs((t * 1000).toLong()) })
                         Spacer(Modifier.width(12.dp))
-                        val annotated = paraAnnotated(words, idxs, currentWord, matchSet, currentMatchWord)
+                        val annotated = paraAnnotated(words, idxs, currentWord, matchSet, currentMatchWord, pal)
+                        val annState = rememberUpdatedState(annotated)
+                        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+                        fun wordAt(pos: Offset): Int? {
+                            val l = layout ?: return null
+                            val off = l.getOffsetForPosition(pos)
+                            return annState.value.getStringAnnotations("WORD", off, off).firstOrNull()?.item?.toIntOrNull()
+                        }
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                            ClickableText(annotated,
-                                style = TextStyle(color = Color.White, fontSize = 16.sp, lineHeight = 27.sp,
+                            Text(annotated,
+                                style = TextStyle(color = Fg, fontSize = 16.sp, lineHeight = 27.sp,
                                     textAlign = TextAlign.Right, textDirection = TextDirection.Rtl),
-                                modifier = Modifier.weight(1f),
-                                onClick = { offset ->
-                                    annotated.getStringAnnotations("WORD", offset, offset).firstOrNull()?.let { ann ->
-                                        ann.item.toIntOrNull()?.let { wi -> playFromMs((words[wi].start * 1000).toLong()) }
-                                    }
+                                onTextLayout = { layout = it },
+                                modifier = Modifier.weight(1f).pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = { pos -> wordAt(pos)?.let { wi -> playFromMs((words[wi].start * 1000).toLong()) } },
+                                        onLongPress = { pos -> wordAt(pos)?.let { wi ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress); editIdx = wi } }
+                                    )
                                 })
                         }
                     }
@@ -565,16 +672,21 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     val frac = if (scrubbing) scrubFrac else if (durMs > 0) (posMs.toFloat() / durMs).coerceIn(0f, 1f) else 0f
-                    Slider(value = frac,
-                        onValueChange = { scrubbing = true; scrubFrac = it },
-                        onValueChangeFinished = {
-                            scrubbing = false
-                            if (durMs > 0) seekToMs((scrubFrac * durMs).toLong())
-                        },
-                        colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan, inactiveTrackColor = Color(0xFF274B7A)))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(Export.fmt((if (scrubbing) scrubFrac * durMs else posMs.toFloat()) / 1000.0), color = Muted, fontSize = 11.sp)
-                        Text(Export.fmt(durMs / 1000.0), color = Muted, fontSize = 11.sp)
+                    // Time always runs left to right, even in the Persian layout.
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column {
+                            Slider(value = frac,
+                                onValueChange = { scrubbing = true; scrubFrac = it },
+                                onValueChangeFinished = {
+                                    scrubbing = false
+                                    if (durMs > 0) seekToMs((scrubFrac * durMs).toLong())
+                                },
+                                colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan, inactiveTrackColor = pal.track))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(Export.fmt((if (scrubbing) scrubFrac * durMs else posMs.toFloat()) / 1000.0), color = Muted, fontSize = 11.sp)
+                                Text(Export.fmt(durMs / 1000.0), color = Muted, fontSize = 11.sp)
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -587,20 +699,76 @@ fun TranscriptScreen(item: HistoryItem, onBack: () -> Unit) {
         }
         Spacer(Modifier.height(16.dp))
     }
+
+    val ei = editIdx
+    if (ei != null && ei in words.indices) {
+        CorrectionDialog(words, ei,
+            onDismiss = { editIdx = null },
+            onSave = { newCore, alsoSimilar ->
+                val targets = listOf(ei) + alsoSimilar
+                val updated = item.copy(words = Correction.apply(item.words, targets.map { cleanToOrig[it] }, newCore))
+                onUpdate(updated)
+                AvaPrefs.addToDictionary(ctx, newCore)
+                Toast.makeText(ctx, "${L.corrected}: ${targets.size}", Toast.LENGTH_SHORT).show()
+                editIdx = null
+            })
+    }
 }
 
-fun paraAnnotated(words: List<Word>, idxs: List<Int>, currentWord: Int, matchSet: Set<Int>, currentMatchWord: Int): AnnotatedString =
+/** Edit one word; optionally fix every similar word in the transcript too. */
+@Composable
+fun CorrectionDialog(words: List<Word>, index: Int, onDismiss: () -> Unit, onSave: (String, List<Int>) -> Unit) {
+    val original = remember(index) { Correction.split(words[index].text).second }
+    var text by remember(index) { mutableStateOf(original) }
+    val similar = remember(index, words) { Correction.findSimilar(words, index) }
+    var applyAll by remember(index) { mutableStateOf(true) }
+    val preview = remember(similar) { similar.map { Correction.split(words[it].text).second }.distinct().take(6).joinToString("، ") }
+    val canSave = text.isNotBlank() && text.trim() != original
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Card,
+        title = { Text(L.editWord, color = Fg) },
+        text = {
+            Column {
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(L.editHint) },
+                    textStyle = TextStyle(fontSize = 18.sp, textDirection = TextDirection.Content),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Blue, unfocusedBorderColor = Border,
+                        focusedTextColor = Fg, unfocusedTextColor = Fg, focusedLabelColor = Blue, unfocusedLabelColor = Muted))
+                Spacer(Modifier.height(12.dp))
+                if (similar.isEmpty()) Text(L.noSimilar, color = Muted, fontSize = 13.sp)
+                else {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { applyAll = !applyAll },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(applyAll, { applyAll = it }, colors = CheckboxDefaults.colors(checkedColor = Blue))
+                        Column {
+                            Text(L.applySimilar, color = Fg, fontSize = 14.sp)
+                            Text("${similar.size} ${L.similarFound}", color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                    Text(preview, color = Cyan, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, top = 4.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text.trim(), if (applyAll) similar else emptyList()) }, enabled = canSave) { Text(L.save) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(L.cancel, color = Muted) } }
+    )
+}
+
+fun paraAnnotated(words: List<Word>, idxs: List<Int>, currentWord: Int, matchSet: Set<Int>, currentMatchWord: Int, pal: Palette): AnnotatedString =
     buildAnnotatedString {
         pushStyle(ParagraphStyle(textAlign = TextAlign.Right, textDirection = TextDirection.Rtl))
         idxs.forEachIndexed { n, idx ->
             if (n > 0) append(" ")
             val w = words[idx].text
             val style = when {
-                idx == currentWord -> SpanStyle(color = Color.White, background = Blue, fontWeight = FontWeight.Bold)
+                idx == currentWord -> SpanStyle(color = Color.White, background = pal.blue, fontWeight = FontWeight.Bold)
                 idx == currentMatchWord -> SpanStyle(color = Color.Black, background = Color(0xFFFFB020), fontWeight = FontWeight.Bold)
                 idx in matchSet -> SpanStyle(color = Color.Black, background = Color(0xFFFFE082))
-                w.any { it in 'A'..'Z' || it in 'a'..'z' } -> SpanStyle(color = Cyan, fontWeight = FontWeight.Medium)
-                else -> SpanStyle(color = Color.White)
+                w.any { it in 'A'..'Z' || it in 'a'..'z' } -> SpanStyle(color = pal.cyan, fontWeight = FontWeight.Medium)
+                else -> SpanStyle(color = pal.fg)
             }
             pushStringAnnotation("WORD", idx.toString()); withStyle(style) { append(w) }; pop()
         }
@@ -608,29 +776,10 @@ fun paraAnnotated(words: List<Word>, idxs: List<Int>, currentWord: Int, matchSet
     }
 
 @Composable
-fun ExportBtn(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Border, RoundedCornerShape(16.dp))
-        .clickable { onClick() }.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = Cyan); Spacer(Modifier.height(6.dp)); Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-fun highlightEnglish(text: String, query: String): AnnotatedString = buildAnnotatedString {
-    val regex = Regex("[A-Za-z][A-Za-z0-9'\\- ]*[A-Za-z0-9]|[A-Za-z]")
-    var last = 0
-    for (m in regex.findAll(text)) {
-        append(text.substring(last, m.range.first))
-        withStyle(SpanStyle(color = Cyan, fontWeight = FontWeight.Medium)) { append(m.value) }
-        last = m.range.last + 1
-    }
-    append(text.substring(last))
-}
-
-@Composable
 fun BottomNav(screen: Screen, go: (Screen) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Color(0xFF050F26)).border(1.dp, Border).padding(vertical = 8.dp)) {
-        listOf(Screen.Home to (Icons.Filled.Home to "Home"), Screen.Files to (Icons.Filled.Folder to "Files"),
-            Screen.History to (Icons.Filled.History to "History"), Screen.Settings to (Icons.Filled.Settings to "Settings")).forEach { (s, pair) ->
+    Row(Modifier.fillMaxWidth().background(AvaPrefs.pal.nav).border(1.dp, Border).padding(vertical = 8.dp)) {
+        listOf(Screen.Home to (Icons.Filled.Home to L.home), Screen.Files to (Icons.Filled.Folder to L.files),
+            Screen.History to (Icons.Filled.History to L.history), Screen.Settings to (Icons.Filled.Settings to L.settings)).forEach { (s, pair) ->
             val active = screen == s
             Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                 .background(if (active) Blue.copy(alpha = .16f) else Color.Transparent)

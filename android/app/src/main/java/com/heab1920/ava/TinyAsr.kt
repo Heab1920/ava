@@ -2,7 +2,8 @@ package com.heab1920.ava
 object TinyAsr {
     init { System.loadLibrary("ava_jni") }
     external fun nativeLoad(asr: String, vad: String, para: String): String
-    external fun nativeNewFile(lang: String, keywords: String): String
+    /** beam: 1 = greedy (fastest) … 4 = TinyASR default (most accurate). */
+    external fun nativeNewFile(lang: String, keywords: String, beam: Int): String
     external fun nativePush(pcm: FloatArray)
     external fun nativePushRange(pcm: FloatArray, offset: Int, length: Int)
     external fun nativeNext(): String?

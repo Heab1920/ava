@@ -60,11 +60,11 @@
 
 ## 🛠️ ساخت از سورس
 
-مدل‌ها را طبق `android/app/src/main/assets/models/README.md` دانلود کنید، سپس:
-
 ```bash
 cd android
-./gradlew assembleDebug
+./scripts/fetch-models.sh      # دانلود مدل‌ها
+./build.sh                     # ساخت APK
+./gradlew testDebugUnitTest    # اجرای تست‌ها
 ```
 
 ## 🙏 اعتبار

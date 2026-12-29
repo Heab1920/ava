@@ -25,8 +25,9 @@ object Export {
         if (sb.isNotBlank()) out += start to sb.toString().trim()
         return out
     }
-    fun fmt(sec: Double): String { val s = sec.toInt(); return if (s >= 3600) "%d:%02d:%02d".format(s/3600,(s%3600)/60,s%60) else "%02d:%02d".format(s/60,s%60) }
-    private fun srtTime(sec: Double): String { val ms = (sec*1000).toLong(); return "%02d:%02d:%02d,%03d".format(ms/3600000,(ms%3600000)/60000,(ms%60000)/1000,ms%1000) }
+    // Locale.ROOT: on a Persian phone the default locale writes Persian digits, which breaks SRT timecodes.
+    fun fmt(sec: Double): String { val s = sec.toInt(); return if (s >= 3600) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", s/3600,(s%3600)/60,s%60) else String.format(java.util.Locale.ROOT, "%02d:%02d", s/60,s%60) }
+    private fun srtTime(sec: Double): String { val ms = (sec*1000).toLong(); return String.format(java.util.Locale.ROOT, "%02d:%02d:%02d,%03d", ms/3600000,(ms%3600000)/60000,(ms%60000)/1000,ms%1000) }
     fun srt(words: List<Word>): String {
         val cues = mutableListOf<Triple<Double,Double,String>>(); val sb = StringBuilder(); var st = 0.0; var en = 0.0
         for (w in words) { if (w.text.contains("\n")) continue; if (sb.isEmpty()) st = w.start; if (sb.isNotEmpty()) sb.append(' '); sb.append(w.text); en = w.end

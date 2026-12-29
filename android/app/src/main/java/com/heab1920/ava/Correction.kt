@@ -80,4 +80,43 @@ object Correction {
             }
         }
     }
+
+    /**
+     * Joining words the model split ("دو سه" for "دوست"): the selection is a run of consecutive clean words
+     * [first..last]. Returns the start index of every other run of the same length whose joined core looks like the
+     * selected run's joined core, without overlapping the selection or each other.
+     */
+    fun findSimilarRuns(words: List<Word>, first: Int, last: Int): List<Int> {
+        val n = last - first + 1
+        if (n < 2) return emptyList()
+        fun joined(at: Int) = (at until at + n).joinToString("") { split(words[it].text).second }
+        val target = normalize(joined(first))
+        if (target.isBlank()) return emptyList()
+        val out = mutableListOf<Int>()
+        var i = 0
+        while (i + n <= words.size) {
+            val overlapsSel = i <= last && i + n - 1 >= first
+            val run = (i until i + n)
+            if (!overlapsSel && run.none { words[it].text.contains('\n') } && normalize(joined(i)) == target) { out += i; i += n }
+            else i++
+        }
+        return out
+    }
+
+    /**
+     * Replaces each run (start index into [clean], length [n]) by one word with [newCore]: the first word's leading
+     * punctuation, the last word's trailing punctuation, the first word's start time and the last word's end time.
+     * [cleanToOrig] maps clean indices to indices in the full word list (which also holds paragraph markers).
+     */
+    fun mergeRuns(all: List<Word>, cleanToOrig: List<Int>, runStarts: Collection<Int>, n: Int, newCore: String): List<Word> {
+        val replace = HashMap<Int, Word>(); val drop = HashSet<Int>()
+        for (st in runStarts) {
+            val origs = (st until st + n).map { cleanToOrig[it] }
+            val firstW = all[origs.first()]; val lastW = all[origs.last()]
+            val pre = split(firstW.text).first; val post = split(lastW.text).third
+            replace[origs.first()] = Word(pre + newCore.trim() + post, firstW.start, lastW.end)
+            origs.drop(1).forEach { drop += it }
+        }
+        return all.mapIndexedNotNull { i, w -> when { i in drop -> null; i in replace -> replace[i]; else -> w } }
+    }
 }

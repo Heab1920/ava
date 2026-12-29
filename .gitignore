@@ -10,3 +10,4 @@ android/app/src/main/assets/models/*.tpar
 android/app/src/main/cpp/libs/
 __pycache__/
 .cxx/
+android/app/src/main/jniLibs/

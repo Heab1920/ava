@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// Native code: when the TinyASR static libraries are present (built by build.sh), the JNI library is compiled with
+// CMake. Without them, prebuilt libava_jni.so files in src/main/jniLibs are packaged as they are.
+val allAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+val useCmake = allAbis.any { file("src/main/cpp/libs/$it/libtinyasr.a").exists() }
+val abis = if (useCmake) allAbis.filter { file("src/main/cpp/libs/$it/libtinyasr.a").exists() }
+           else allAbis.filter { file("src/main/jniLibs/$it/libava_jni.so").exists() }
+
 android {
     namespace = "com.heab1920.ava"
     compileSdk = 34
@@ -11,16 +18,17 @@ android {
         applicationId = "com.heab1920.ava"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.1.0"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
-        externalNativeBuild { cmake { cppFlags += "" } }
+        versionCode = 6
+        versionName = "1.2.0"
+        ndk { abiFilters += abis }
+        if (useCmake) externalNativeBuild { cmake { cppFlags += "" } }
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    testOptions { unitTests.isReturnDefaultValues = true }
+    if (useCmake) externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }
 dependencies {
@@ -33,4 +41,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    testImplementation("junit:junit:4.13.2")
 }
